@@ -1,0 +1,124 @@
+#!/bin/zsh
+# gravity-assist: hand search, review and coding work from Claude Code to Google's Antigravity CLI (agy).
+#
+#   gravity-assist search "question"   read-only lookup
+#   gravity-assist review "request"    read-only second opinion
+#   gravity-assist code   "task"       edits files in this git repo
+#     --hard         stronger model for code
+#     --model <id>   any model from `agy models`
+#   gravity-assist rate <run-id> good|weak|bad "reason"
+#   gravity-assist stats
+#
+# Plan: GRAVITY_ASSIST_PLAN=free|pro, or the file ~/.config/gravity-assist/plan. Default: free.
+# Exit codes: 0 done, 2 quota or sign-in problem, 3 refused, 4 timeout or other agy failure.
+emulate -L zsh
+setopt pipe_fail
+zmodload zsh/datetime
+
+usage() {
+  local n="${ZSH_ARGZERO:t}"
+  print -u2 "usage: $n {search|review|code} [--hard] [--model <id>] \"<task>\""
+  print -u2 "       $n rate <run-id> good|weak|bad \"reason\""
+  print -u2 "       $n stats"
+  exit 3
+}
+
+AGY="${AGY_BIN:-$HOME/.local/bin/agy}"
+LOG_DIR="${GRAVITY_ASSIST_LOG_DIR:-${GOOGLE_AGENT_LOG_DIR:-${0:A:h:h}/logs}}"
+RECORDS="${0:A:h:h}/lib/records.py"
+export AGY_CLI_DISABLE_AUTO_UPDATE=1
+
+cmd="${1:-}"; (( $# )) && shift
+case "$cmd" in
+  rate|stats) mkdir -p "$LOG_DIR"; exec python3 -I "$RECORDS" "$cmd" "$LOG_DIR" "$@" ;;
+esac
+# Free Google accounts only get Gemini 4 Hydrogen. Google AI Pro unlocks Neon, Carbon and Claude models.
+plan="${GRAVITY_ASSIST_PLAN:-}"
+plan_file="${XDG_CONFIG_HOME:-$HOME/.config}/gravity-assist/plan"
+[[ -z "$plan" && -r "$plan_file" ]] && plan="$(<"$plan_file")"
+plan="${${plan:-free}//[[:space:]]/}"
+case "$plan" in
+  free) m_search=gemini-4-hydrogen-medium m_review=gemini-4-hydrogen-high m_code=gemini-4-hydrogen-medium m_hard=gemini-4-hydrogen-high ;;
+  pro)  m_search=gemini-4-hydrogen-medium m_review=gemini-4-carbon-high  m_code=gemini-4-neon-medium m_hard=claude-opus-5-5-high ;;
+  *)    print -u2 "${ZSH_ARGZERO:t}: unknown plan '$plan' (use free or pro)"; exit 3 ;;
+esac
+
+case "$cmd" in
+  search) model=$m_search; mode=(--mode plan);                    timeout=5m ;;
+  review) model=$m_review; mode=(--mode plan);                    timeout=15m ;;
+  code)   model=$m_code;   mode=(--mode accept-edits --sandbox); timeout=30m ;;
+  *) usage ;;
+esac
+
+task=""
+while (( $# )); do
+  case "$1" in
+    --hard)  [[ "$cmd" == code ]] || usage; model=$m_hard; shift ;;
+    --model) (( $# >= 2 )) || usage; model="$2"; shift 2 ;;
+    --)      shift; task="$*"; break ;;
+    *)       task="$1"; shift; (( $# )) && usage ;;
+  esac
+done
+[[ -n "$task" ]] || usage
+
+# One JSON line per run in runs.jsonl, for the weekly model review. The task text stays out.
+run_id="$(strftime %Y%m%d-%H%M%S $EPOCHSECONDS)-$$"
+started=$EPOCHREALTIME
+project_dir="$(git rev-parse --show-toplevel 2>/dev/null || print -r -- "$PWD")"
+project="${project_dir:t}"
+mkdir -p "$LOG_DIR"
+print -u2 "gravity-assist run id: $run_id"
+jstr() { local v="${1//\\/\\\\}"; v="${v//\"/\\\"}"; print -rn -- "\"$v\""; }
+record() { # outcome [files_changed]
+  local dur=$(( EPOCHREALTIME - started )); dur=${dur%.*}
+  print -r -- "{\"run_id\": $(jstr $run_id), \"started\": $(jstr "$(strftime %Y-%m-%dT%H:%M:%S ${started%.*})"), \"project\": $(jstr $project), \"cmd\": $(jstr $cmd), \"model\": $(jstr $model), \"duration_s\": $dur, \"outcome\": $(jstr $1), \"files_changed\": ${2:-null}}" >> "$LOG_DIR/runs.jsonl"
+}
+
+[[ -x "$AGY" ]] || { print -u2 "${ZSH_ARGZERO:t}: agy not found at $AGY"; record failed; exit 4; }
+
+# For code runs: fingerprint every tracked and untracked (non-ignored) file in the repo,
+# so the report lists only what agy changed, even when the tree already had edits.
+snapshot() {
+  git -C "$root" ls-files -c -o --exclude-standard -z \
+    | while IFS= read -r -d '' f; do
+        [[ "$root/$f" == "${LOG_DIR:A}"/* ]] && continue
+        if [[ -f "$root/$f" ]]; then print -r -- "$(shasum -a 1 < "$root/$f" | cut -c1-40) $f"
+        else print -r -- "deleted $f"; fi
+      done | sort
+}
+if [[ "$cmd" == code ]]; then
+  root="$(git rev-parse --show-toplevel 2>/dev/null)" \
+    || { print -u2 "${ZSH_ARGZERO:t}: code only runs inside a git repo"; record refused; exit 3; }
+  before="$(snapshot)"
+fi
+
+log="$LOG_DIR/$run_id-$cmd.log"
+print -r -- "cmd=$cmd model=$model cwd=$PWD task=$task" > "$log"
+
+out="$("$AGY" -p "$task" --model "$model" "${mode[@]}" --print-timeout "$timeout" 2>&1)"; rc=$?
+print -r -- "$out" >> "$log"; print -r -- "agy_exit=$rc" >> "$log"
+print -r -- "$out"
+
+if print -r -- "$out" | grep -qiE 'RESOURCE_EXHAUSTED|quota|429|PERMISSION_DENIED|sign in|not logged in|Verify your account|UNAUTHENTICATED'; then
+  print -u2 "${ZSH_ARGZERO:t}: Antigravity quota or sign-in problem (see $log)"
+  record quota; exit 2
+fi
+(( rc == 0 )) || { print -u2 "${ZSH_ARGZERO:t}: agy failed with exit $rc (see $log)"; record failed; exit 4; }
+
+outcome=ok
+if print -r -- "$out" | grep -q 'auto-denied'; then
+  outcome=blocked-command
+  print "note: agy wanted to run a shell command and was blocked (headless runs cannot approve commands). Run the tests yourself."
+fi
+
+if [[ "$cmd" == code ]]; then
+  after="$(snapshot)"
+  changed="$(comm -3 <(print -r -- "$before") <(print -r -- "$after") \
+    | sed -E 's/^[[:space:]]+//; s/^[^ ]+ //' | sort -u)"
+  print "files changed by agy:"
+  print -r -- "${changed:-none}"
+  record $outcome "$(print -rn -- "$changed" | grep -c .)"
+  exit 0
+fi
+record $outcome
+exit 0

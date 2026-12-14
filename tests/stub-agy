@@ -1,0 +1,15 @@
+#!/bin/zsh
+# Fake agy for offline tests. Records argv (one per line, NUL-separated) and env,
+# then behaves according to $STUB_MODE.
+print -rN -- "$@" > "${STUB_ARGS_FILE:-/dev/null}"
+print -r -- "AGY_CLI_DISABLE_AUTO_UPDATE=${AGY_CLI_DISABLE_AUTO_UPDATE:-unset}" > "${STUB_ENV_FILE:-/dev/null}"
+
+case "${STUB_MODE:-ok}" in
+  ok)         print "stub answer"; exit 0 ;;
+  quota)      print -u2 "Error: RESOURCE_EXHAUSTED (code 429): quota exceeded"; exit 1 ;;
+  auth-exit0) print "Please sign in to continue."; exit 0 ;;
+  timeout)    print -u2 "Error: timed out waiting for response"; exit 1 ;;
+  edit)       print "edited" >> "$STUB_EDIT_FILE"; print "done editing"; exit 0 ;;
+  denied)     print 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.'; exit 0 ;;
+  *)          print -u2 "unknown STUB_MODE"; exit 9 ;;
+esac
