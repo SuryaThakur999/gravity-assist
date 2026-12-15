@@ -11,6 +11,9 @@ export STUB_ARGS_FILE="$WORK/args" STUB_ENV_FILE="$WORK/env"
 export GRAVITY_ASSIST_LOG_DIR="$WORK/logs" GRAVITY_ASSIST_PLAN=pro
 export XDG_CONFIG_HOME="$WORK/config"
 pass=0 fail=0
+# Must match READ_ONLY_NOTE in bin/gravity-assist: search and review tell agy to stay off the shell.
+READ_ONLY_SETTINGS='{"permissions":{"allow":["command(rg)","command(grep)","command(ls)"]}}'
+READ_ONLY_NOTE=$'Read-only task. Use your built-in web search, URL reading and file reading tools. The only shell commands this run can approve are single plain commands that start with grep, rg or ls: no pipes, no ||, no &&, no redirects, no environment prefixes. Any other command will be refused. If something cannot be checked that way, answer from what you have and say what you could not check.\n\nTask: '
 
 ok()  { pass=$((pass+1)); print "PASS  $1"; }
 bad() { fail=$((fail+1)); print "FAIL  $1"; [[ -n "${2:-}" ]] && print "      $2"; }
@@ -30,11 +33,11 @@ cd "$NOGIT"
 
 STUB_MODE=ok "$GA" search "find x" >/dev/null; rc=$?
 expect_exit "search exits 0" 0 $rc
-[[ "$(args)" == "-p find x --model gemini-4-hydrogen-medium --mode plan --print-timeout 5m" ]] \
+[[ "$(args)" == "-p ${READ_ONLY_NOTE}find x --model gemini-4-hydrogen-medium --mode plan --sandbox --settings $READ_ONLY_SETTINGS --print-timeout 5m" ]] \
   && ok "search args" || bad "search args" "$(args)"
 
 STUB_MODE=ok "$GA" review "check y" >/dev/null
-[[ "$(args)" == "-p check y --model gemini-4-carbon-high --mode plan --print-timeout 15m" ]] \
+[[ "$(args)" == "-p ${READ_ONLY_NOTE}check y --model gemini-4-carbon-high --mode plan --sandbox --settings $READ_ONLY_SETTINGS --print-timeout 15m" ]] \
   && ok "review args" || bad "review args" "$(args)"
 
 STUB_MODE=ok "$GA" search --model gemini-4-neon-low "q" >/dev/null
@@ -44,7 +47,7 @@ tricky='a "b" $(echo hi) -c
 second line'
 STUB_MODE=ok "$GA" search "$tricky" >/dev/null
 local -a got; got=("${(@0)$(<"$STUB_ARGS_FILE")}")
-[[ "${got[2]}" == "$tricky" ]] && ok "task text passed as one untouched argument" || bad "task text" "${got[2]}"
+[[ "${got[2]}" == "${READ_ONLY_NOTE}$tricky" ]] && ok "task text passed as one untouched argument" || bad "task text" "${got[2]}"
 
 [[ "$(<"$STUB_ENV_FILE")" == "AGY_CLI_DISABLE_AUTO_UPDATE=1" ]] && ok "auto-update disabled" || bad "auto-update disabled" "$(<"$STUB_ENV_FILE")"
 
@@ -58,6 +61,10 @@ AGY_BIN=/nonexistent/agy "$GA" search "q" >"$WORK/out" 2>&1; rc=$?
 [[ $rc == 4 && "$(<"$WORK/out")" == *"agy not found"* ]] && ok "missing agy gives 4" || bad "missing agy gives 4" "exit $rc: $(<"$WORK/out")"
 
 cd "$REPO"
+STUB_MODE=ok "$GA" search "q" >/dev/null 2>&1; expect_exit "read-only search in a repo that changes nothing gives 0" 0 $?
+STUB_EDIT_FILE="$REPO/b.txt" STUB_MODE=edit "$GA" search "q" >/dev/null 2>"$WORK/err"; rc=$?
+[[ $rc == 5 && "$(<"$WORK/err")" == *"read-only search run changed files"* ]] && ok "read-only run that edits gives 5 and warns" || bad "read-only edit guard" "exit $rc: $(<"$WORK/err")"
+git -C "$REPO" checkout -q -- b.txt
 out="$(STUB_MODE=edit STUB_EDIT_FILE="$REPO/b.txt" "$GA" code --hard "fix b" 2>&1)"; rc=$?
 expect_exit "code in repo exits 0" 0 $rc
 [[ "$(args)" == "-p fix b --model claude-opus-5-5-high --mode accept-edits --sandbox --print-timeout 30m" ]] \

@@ -27,6 +27,12 @@ AGY="${AGY_BIN:-$HOME/.local/bin/agy}"
 LOG_DIR="${GRAVITY_ASSIST_LOG_DIR:-${GOOGLE_AGENT_LOG_DIR:-${0:A:h:h}/logs}}"
 RECORDS="${0:A:h:h}/lib/records.py"
 export AGY_CLI_DISABLE_AUTO_UPDATE=1
+# Search and review runs cannot approve shell commands, and since agy 1.5.31 Gemini often
+# reaches for one and returns nothing when it is refused. These runs get agy's sandbox and a
+# session-only allow rule for plain rg, grep and ls (agy matches the whole command line, so
+# pipes, ||, && and env prefixes still need approval and are refused), and are told so.
+READ_ONLY_SETTINGS='{"permissions":{"allow":["command(rg)","command(grep)","command(ls)"]}}'
+READ_ONLY_NOTE=$'Read-only task. Use your built-in web search, URL reading and file reading tools. The only shell commands this run can approve are single plain commands that start with grep, rg or ls: no pipes, no ||, no &&, no redirects, no environment prefixes. Any other command will be refused. If something cannot be checked that way, answer from what you have and say what you could not check.\n\nTask: '
 
 cmd="${1:-}"; (( $# )) && shift
 case "$cmd" in
@@ -44,8 +50,8 @@ case "$plan" in
 esac
 
 case "$cmd" in
-  search) model=$m_search; mode=(--mode plan);                    timeout=5m ;;
-  review) model=$m_review; mode=(--mode plan);                    timeout=15m ;;
+  search) model=$m_search; mode=(--mode plan --sandbox --settings "$READ_ONLY_SETTINGS"); timeout=5m ;;
+  review) model=$m_review; mode=(--mode plan --sandbox --settings "$READ_ONLY_SETTINGS"); timeout=15m ;;
   code)   model=$m_code;   mode=(--mode accept-edits --sandbox); timeout=30m ;;
   *) usage ;;
 esac
@@ -60,6 +66,8 @@ while (( $# )); do
   esac
 done
 [[ -n "$task" ]] || usage
+prompt="$task"
+[[ "$cmd" == code ]] || prompt="${READ_ONLY_NOTE}$task"
 
 # One JSON line per run in runs.jsonl, for the weekly model review. The task text stays out.
 run_id="$(strftime %Y%m%d-%H%M%S $EPOCHSECONDS)-$$"
@@ -90,12 +98,16 @@ if [[ "$cmd" == code ]]; then
   root="$(git rev-parse --show-toplevel 2>/dev/null)" \
     || { print -u2 "${ZSH_ARGZERO:t}: code only runs inside a git repo"; record refused; exit 3; }
   before="$(snapshot)"
+elif root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+  before="$(snapshot)"  # read-only runs are checked too: they must change nothing
+else
+  root=""
 fi
 
 log="$LOG_DIR/$run_id-$cmd.log"
 print -r -- "cmd=$cmd model=$model cwd=$PWD task=$task" > "$log"
 
-out="$("$AGY" -p "$task" --model "$model" "${mode[@]}" --print-timeout "$timeout" 2>&1)"; rc=$?
+out="$("$AGY" -p "$prompt" --model "$model" "${mode[@]}" --print-timeout "$timeout" 2>&1)"; rc=$?
 print -r -- "$out" >> "$log"; print -r -- "agy_exit=$rc" >> "$log"
 print -r -- "$out"
 
@@ -119,6 +131,10 @@ if [[ "$cmd" == code ]]; then
   print -r -- "${changed:-none}"
   record $outcome "$(print -rn -- "$changed" | grep -c .)"
   exit 0
+fi
+if [[ -n "$root" ]] && [[ "$(snapshot)" != "$before" ]]; then
+  print -u2 "${ZSH_ARGZERO:t}: WARNING: this read-only $cmd run changed files in $root. Check git status."
+  record changed-files; exit 5
 fi
 record $outcome
 exit 0
