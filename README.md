@@ -86,9 +86,9 @@ If you use Claude Code's auto mode or sandbox, allow the command in `settings.js
 
 `--model <id>` picks any model from `agy models`. `GRAVITY_ASSIST_PLAN=free|pro` overrides the plan file.
 
-`code` ends by listing exactly which files agy changed, even when the repo already had uncommitted edits. `search` and `review` run in agy's plan mode and can't edit anything.
+`code` ends by listing exactly which files agy changed, even when the repo already had uncommitted edits. `search` and `review` run in agy's plan mode and its sandbox. For that run only, they may use plain `rg`, `grep` and `ls` commands to search code, with nothing chained on. agy matches the whole command line, so pipes, `||`, `&&` and other commands are still refused. Inside a git repo, gravity-assist also checks that these runs changed no files.
 
-Unattended runs can't approve shell commands, so agy can edit files but can't run your tests. gravity-assist prints a note when agy tried, and Claude runs the tests instead. Every run also sets `AGY_CLI_DISABLE_AUTO_UPDATE=1`, so agy never updates itself mid-task.
+Unattended runs can't approve shell commands, so agy can edit files but can't run your tests. gravity-assist prints a note when agy tried, and Claude runs the tests instead. Every run also sets `AGY_CLI_DISABLE_AUTO_UPDATE=1` to keep agy from updating itself mid-task. agy 1.5.31 updated itself anyway on 2026-12-16, so if runs start behaving differently, check `agy --version` first.
 
 ### Exit codes
 
@@ -98,6 +98,7 @@ Unattended runs can't approve shell commands, so agy can edit files but can't ru
 | 2 | quota or sign-in problem | fall back to a Claude subagent |
 | 3 | refused (bad usage, `code` outside a git repo) | fix the call |
 | 4 | timeout or other agy failure | read the log, retry once or fall back |
+| 5 | a `search` or `review` run changed files in the repo | check `git status` and undo anything unexpected |
 
 ## Measure it
 
