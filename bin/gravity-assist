@@ -33,6 +33,11 @@ export AGY_CLI_DISABLE_AUTO_UPDATE=1
 # pipes, ||, && and env prefixes still need approval and are refused), and are told so.
 READ_ONLY_SETTINGS='{"permissions":{"allow":["command(rg)","command(grep)","command(ls)"]}}'
 READ_ONLY_NOTE=$'Read-only task. Use your built-in web search, URL reading and file reading tools. The only shell commands this run can approve are single plain commands that start with grep, rg or ls: no pipes, no ||, no &&, no redirects, no environment prefixes. Any other command will be refused. If something cannot be checked that way, answer from what you have and say what you could not check.\n\nTask: '
+# Code runs had no allow rule at all, so a single attempt to run the tests ended the run with
+# nothing edited. They get the same sandbox plus plain search commands and the project's own
+# test and type-check binaries. Nothing that installs or downloads (npm, npx, pip, go).
+CODE_SETTINGS='{"permissions":{"allow":["command(rg)","command(grep)","command(ls)","command(./node_modules/.bin/vitest)","command(./node_modules/.bin/jest)","command(./node_modules/.bin/tsc)","command(pytest)"]}}'
+CODE_NOTE=$'Edit files to do the task. The only shell commands this run can approve are single plain commands that start with rg, grep, ls, ./node_modules/.bin/vitest, ./node_modules/.bin/jest, ./node_modules/.bin/tsc or pytest: no pipes, no ||, no &&, no redirects, no environment prefixes, no installs. Any other command will be refused. A refused command must not stop you: finish every edit the task needs, then say which checks you could not run. The caller runs the full test suite afterwards.\n\nTask: '
 
 cmd="${1:-}"; (( $# )) && shift
 case "$cmd" in
@@ -52,7 +57,7 @@ esac
 case "$cmd" in
   search) model=$m_search; mode=(--mode plan --sandbox --settings "$READ_ONLY_SETTINGS"); timeout=5m ;;
   review) model=$m_review; mode=(--mode plan --sandbox --settings "$READ_ONLY_SETTINGS"); timeout=15m ;;
-  code)   model=$m_code;   mode=(--mode accept-edits --sandbox); timeout=30m ;;
+  code)   model=$m_code;   mode=(--mode accept-edits --sandbox --settings "$CODE_SETTINGS"); timeout=30m ;;
   *) usage ;;
 esac
 
@@ -66,8 +71,7 @@ while (( $# )); do
   esac
 done
 [[ -n "$task" ]] || usage
-prompt="$task"
-[[ "$cmd" == code ]] || prompt="${READ_ONLY_NOTE}$task"
+if [[ "$cmd" == code ]]; then prompt="${CODE_NOTE}$task"; else prompt="${READ_ONLY_NOTE}$task"; fi
 
 # One JSON line per run in runs.jsonl, for the weekly model review. The task text stays out.
 run_id="$(strftime %Y%m%d-%H%M%S $EPOCHSECONDS)-$$"
@@ -120,7 +124,7 @@ fi
 outcome=ok
 if print -r -- "$out" | grep -q 'auto-denied'; then
   outcome=blocked-command
-  print "note: agy wanted to run a shell command and was blocked (headless runs cannot approve commands). Run the tests yourself."
+  print "note: agy tried a shell command outside its allow list and was refused. Run the tests yourself."
 fi
 
 if [[ "$cmd" == code ]]; then

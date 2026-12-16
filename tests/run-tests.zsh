@@ -14,6 +14,9 @@ pass=0 fail=0
 # Must match READ_ONLY_NOTE in bin/gravity-assist: search and review tell agy to stay off the shell.
 READ_ONLY_SETTINGS='{"permissions":{"allow":["command(rg)","command(grep)","command(ls)"]}}'
 READ_ONLY_NOTE=$'Read-only task. Use your built-in web search, URL reading and file reading tools. The only shell commands this run can approve are single plain commands that start with grep, rg or ls: no pipes, no ||, no &&, no redirects, no environment prefixes. Any other command will be refused. If something cannot be checked that way, answer from what you have and say what you could not check.\n\nTask: '
+# Must match CODE_SETTINGS and CODE_NOTE in bin/gravity-assist: code runs may run the project's tests.
+CODE_SETTINGS='{"permissions":{"allow":["command(rg)","command(grep)","command(ls)","command(./node_modules/.bin/vitest)","command(./node_modules/.bin/jest)","command(./node_modules/.bin/tsc)","command(pytest)"]}}'
+CODE_NOTE=$'Edit files to do the task. The only shell commands this run can approve are single plain commands that start with rg, grep, ls, ./node_modules/.bin/vitest, ./node_modules/.bin/jest, ./node_modules/.bin/tsc or pytest: no pipes, no ||, no &&, no redirects, no environment prefixes, no installs. Any other command will be refused. A refused command must not stop you: finish every edit the task needs, then say which checks you could not run. The caller runs the full test suite afterwards.\n\nTask: '
 
 ok()  { pass=$((pass+1)); print "PASS  $1"; }
 bad() { fail=$((fail+1)); print "FAIL  $1"; [[ -n "${2:-}" ]] && print "      $2"; }
@@ -67,7 +70,7 @@ STUB_EDIT_FILE="$REPO/b.txt" STUB_MODE=edit "$GA" search "q" >/dev/null 2>"$WORK
 git -C "$REPO" checkout -q -- b.txt
 out="$(STUB_MODE=edit STUB_EDIT_FILE="$REPO/b.txt" "$GA" code --hard "fix b" 2>&1)"; rc=$?
 expect_exit "code in repo exits 0" 0 $rc
-[[ "$(args)" == "-p fix b --model claude-opus-5-5-high --mode accept-edits --sandbox --print-timeout 30m" ]] \
+[[ "$(args)" == "-p ${CODE_NOTE}fix b --model claude-opus-5-5-high --mode accept-edits --sandbox --settings $CODE_SETTINGS --print-timeout 30m" ]] \
   && ok "code --hard args" || bad "code --hard args" "$(args)"
 listed="${out#*files changed by agy:$'\n'}"
 [[ "$listed" == "b.txt" ]] && ok "lists only agy's file in a dirty tree" || bad "changed-files list" "$out"
@@ -81,7 +84,7 @@ out="$(STUB_MODE=ok "$GA" code "no-op" 2>&1)"
 [[ "$out" == *"files changed by agy:"$'\n'"none" ]] && ok "reports none when nothing changed" || bad "none case" "$out"
 
 out="$(STUB_MODE=denied "$GA" code "run tests" 2>&1)"; rc=$?
-[[ $rc == 0 && "$out" == *"note: agy wanted to run a shell command"* ]] && ok "blocked command gives a clear note, exit 0" || bad "blocked command note" "exit $rc: $out"
+[[ $rc == 0 && "$out" == *"note: agy tried a shell command outside its allow list"* ]] && ok "blocked command gives a clear note, exit 0" || bad "blocked command note" "exit $rc: $out"
 
 [[ -n "$(ls "$GRAVITY_ASSIST_LOG_DIR" 2>/dev/null)" ]] && ok "log files written" || bad "log files written"
 

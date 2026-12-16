@@ -88,7 +88,7 @@ If you use Claude Code's auto mode or sandbox, allow the command in `settings.js
 
 `code` ends by listing exactly which files agy changed, even when the repo already had uncommitted edits. `search` and `review` run in agy's plan mode and its sandbox. For that run only, they may use plain `rg`, `grep` and `ls` commands to search code, with nothing chained on. agy matches the whole command line, so pipes, `||`, `&&` and other commands are still refused. Inside a git repo, gravity-assist also checks that these runs changed no files.
 
-Unattended runs can't approve shell commands, so agy can edit files but can't run your tests. gravity-assist prints a note when agy tried, and Claude runs the tests instead. Every run also sets `AGY_CLI_DISABLE_AUTO_UPDATE=1` to keep agy from updating itself mid-task. agy 1.5.31 updated itself anyway on 2026-12-16, so if runs start behaving differently, check `agy --version` first.
+`code` runs use the same sandbox. For that run only, they may also run the project's own test and type-check binaries: `./node_modules/.bin/vitest`, `./node_modules/.bin/jest`, `./node_modules/.bin/tsc` and `pytest`, as single plain commands. Nothing that installs or downloads (`npm`, `npx`, `pip`, `go`) is on the list. Before this, one refused test command ended a `code` run with nothing edited. Any other command is still refused, and gravity-assist prints a note when that happens. Claude runs the full test suite afterwards either way. Every run also sets `AGY_CLI_DISABLE_AUTO_UPDATE=1` to keep agy from updating itself mid-task. agy 1.5.31 updated itself anyway on 2026-12-16, so if runs start behaving differently, check `agy --version` first.
 
 ### Exit codes
 
