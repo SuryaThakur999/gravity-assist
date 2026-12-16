@@ -55,6 +55,7 @@ local -a got; got=("${(@0)$(<"$STUB_ARGS_FILE")}")
 [[ "$(<"$STUB_ENV_FILE")" == "AGY_CLI_DISABLE_AUTO_UPDATE=1" ]] && ok "auto-update disabled" || bad "auto-update disabled" "$(<"$STUB_ENV_FILE")"
 
 STUB_MODE=quota "$GA" search "q" >/dev/null 2>&1; expect_exit "quota error gives 2" 2 $?
+STUB_MODE=talks-429 "$GA" search "q" >/dev/null 2>&1; expect_exit "an answer that mentions 429, quota or sign in is not a quota error" 0 $?
 STUB_MODE=auth-exit0 "$GA" search "q" >/dev/null 2>&1; expect_exit "sign-in message with exit 0 gives 2" 2 $?
 STUB_MODE=timeout "$GA" search "q" >/dev/null 2>&1; expect_exit "timeout gives 4" 4 $?
 "$GA" >/dev/null 2>&1; expect_exit "no subcommand gives 3" 3 $?

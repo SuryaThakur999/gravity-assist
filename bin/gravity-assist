@@ -115,7 +115,9 @@ out="$("$AGY" -p "$prompt" --model "$model" "${mode[@]}" --print-timeout "$timeo
 print -r -- "$out" >> "$log"; print -r -- "agy_exit=$rc" >> "$log"
 print -r -- "$out"
 
-if print -r -- "$out" | grep -qiE 'RESOURCE_EXHAUSTED|quota|429|PERMISSION_DENIED|sign in|not logged in|Verify your account|UNAUTHENTICATED'; then
+# Match agy's own error lines only. Gemini's answers often mention 429, quotas or signing in,
+# and matching anywhere in the text reported finished runs as quota failures.
+if print -r -- "$out" | grep -qiE '^(Error: .*(RESOURCE_EXHAUSTED|quota|429|PERMISSION_DENIED|UNAUTHENTICATED)|Please sign in|Not logged in|Verify your account)'; then
   print -u2 "${ZSH_ARGZERO:t}: Antigravity quota or sign-in problem (see $log)"
   record quota; exit 2
 fi
